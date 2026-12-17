@@ -1,0 +1,3 @@
+import {useCallback,useEffect,useState} from 'react'; import {api} from './lib/api'; import {useAuth} from './contexts/AuthContext';
+export function useOrgData<T>(path:string){const {organization}=useAuth();const [data,setData]=useState<T|null>(null);const [error,setError]=useState('');const [loading,setLoading]=useState(true);const load=useCallback(async()=>{if(!organization)return;setLoading(true);setError('');try{setData(await api<T>(path,{organizationId:organization.id}))}catch(e){setError(e instanceof Error?e.message:'Error inesperado')}finally{setLoading(false)}},[path,organization?.id]);useEffect(()=>{void load()},[load]);return{data,error,loading,reload:load}}
+
