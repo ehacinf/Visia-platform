@@ -3,7 +3,9 @@
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+.runtime/
 *.pyc
+*.tsbuildinfo
 *.db
 node_modules/
 dist/
