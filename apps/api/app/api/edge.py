@@ -1,0 +1,58 @@
+from datetime import timezone
+from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from app.api.schemas import EventBatch, HeartbeatIn
+from app.db.session import get_db
+from app.domain.models import Camera, Device, Event, Evidence, HealthStatus, Incident, Membership, Notification, Organization, Site, User
+
+router=APIRouter()
+DEMO_DEVICE_KEY="visia-edge-demo-local"
+
+def authenticate_device(x_device_key:str=Header(...)):
+    if x_device_key != DEMO_DEVICE_KEY: raise HTTPException(401,"Credencial de dispositivo inválida")
+
+def resolve(db:Session,org_ref:str,site_ref:str,device_ref:str):
+    org=db.scalar(select(Organization).where(Organization.slug==org_ref))
+    if not org: raise HTTPException(404,"Organización desconocida")
+    site=db.scalar(select(Site).where(Site.organization_id==org.id,Site.code==site_ref))
+    device=db.scalar(select(Device).where(Device.organization_id==org.id,Device.external_ref==device_ref))
+    if not site or not device or device.site_id != site.id: raise HTTPException(404,"Instalación o dispositivo desconocido")
+    return org,site,device
+
+@router.post("/events/batch",dependencies=[Depends(authenticate_device)])
+def ingest(data:EventBatch,db:Session=Depends(get_db)):
+    accepted=[]; duplicates=[]
+    for item in data.events:
+        org,site,device=resolve(db,data.organization_ref,data.site_ref,item.device_ref)
+        if db.scalar(select(Event).where(Event.organization_id==org.id,Event.source_event_id==item.event_id)):
+            duplicates.append(item.event_id); continue
+        camera=None
+        if item.camera_ref:
+            camera=db.scalar(select(Camera).where(Camera.organization_id==org.id,Camera.external_ref==item.camera_ref))
+            if not camera: raise HTTPException(404,f"Cámara desconocida: {item.camera_ref}")
+        payload={"event_id":item.event_id,"type":item.event_type,"occurred_at":item.occurred_at.isoformat(),**item.payload}
+        event=Event(organization_id=org.id,site_id=site.id,device_id=device.id,camera_id=camera.id if camera else None,source_event_id=item.event_id,event_type=item.event_type,severity=item.severity,occurred_at=item.occurred_at,original_payload=payload)
+        db.add(event); db.flush(); accepted.append(item.event_id)
+        if item.evidence:
+            db.add(Evidence(organization_id=org.id,event_id=event.id,kind=item.evidence.get("kind","snapshot"),status=item.evidence.get("status","pending"),storage_ref=item.evidence.get("storage_ref"),metadata_json=item.evidence))
+        if item.event_type in {"intrusion","dwell","line","device_overtemperature","storage_low"}:
+            title={"intrusion":"Intrusión detectada","dwell":"Permanencia prolongada","line":"Cruce de línea","device_overtemperature":"Temperatura elevada","storage_low":"Almacenamiento insuficiente"}.get(item.event_type,item.event_type)
+            incident=Incident(organization_id=org.id,site_id=site.id,event_id=event.id,title=title,severity=item.severity); db.add(incident); db.flush()
+            member_user_ids=db.scalars(select(Membership.user_id).where(Membership.organization_id==org.id)).all()
+            for user_id in member_user_ids: db.add(Notification(organization_id=org.id,user_id=user_id,site_id=site.id,incident_id=incident.id,title=title,category="incident",severity=item.severity))
+    db.commit()
+    return {"accepted":accepted,"duplicates":duplicates,"accepted_count":len(accepted)}
+
+@router.post("/heartbeat",dependencies=[Depends(authenticate_device)])
+def heartbeat(data:HeartbeatIn,db:Session=Depends(get_db)):
+    org,site,device=resolve(db,data.organization_ref,data.site_ref,data.device_ref)
+    device.status=HealthStatus.ONLINE if data.connected else HealthStatus.OFFLINE; device.last_seen_at=data.timestamp; device.cpu_percent=data.cpu_percent; device.memory_percent=data.memory_percent; device.temperature_c=data.temperature_c; device.storage_percent=data.storage_percent; device.pending_sync=data.pending_sync; device.capabilities=data.capabilities
+    updated=[]
+    for item in data.cameras:
+        camera=db.scalar(select(Camera).where(Camera.organization_id==org.id,Camera.external_ref==item.camera_ref))
+        if camera:
+            camera.status=HealthStatus.ONLINE if item.connected else HealthStatus.OFFLINE; camera.analysis_status="running" if item.analysis_running else "stopped"; camera.last_frame_at=data.timestamp if item.connected else camera.last_frame_at; updated.append(item.camera_ref)
+    db.commit(); return {"status":"accepted","cameras_updated":updated}
+
