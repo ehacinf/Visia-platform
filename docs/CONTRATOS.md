@@ -1,6 +1,6 @@
 # Contratos Edge ↔ Platform
 
-Estado: propuesta implementada parcialmente para simulación.
+Estado: propuesta implementada; PLT-02/PLT-03 en la rama `edge-plt03-plt02`, pendiente de validación conjunta con VIS IA Edge antes de fusionar. Procedimiento de credenciales: `APROVISIONAMIENTO_EDGE.md`.
 
 - `POST /api/v1/edge/events/batch`: ingesta idempotente; `event_id` es la clave externa.
 - `POST /api/v1/edge/heartbeat`: conectividad, telemetría y estado de cámaras.
@@ -12,7 +12,7 @@ Los tipos `intrusion`, `dwell` y `line` conservan la semántica de Event v1. Pla
 
 - Cada dispositivo envía su propia clave en `X-Device-Key`. Platform guarda sólo su hash SHA-256 (`device_credentials`); la clave en claro se muestra una única vez al emitirla. Las claves emitidas son `vdk_` + 32 bytes de `secrets.token_urlsafe` (aleatoriedad criptográfica, 256 bits).
 - La clave identifica al dispositivo. `organization_ref` (slug), `site_ref` (código) y `device_ref` del heartbeat y de **cada** evento del lote deben ser los del dispositivo dueño de la clave. Si algo no coincide, o la clave no existe, está revocada o vencida, o la organización está inactiva, la respuesta es `401 {"detail":"Credencial de dispositivo inválida"}` para el lote completo, sin distinguir la causa.
-- Cambio respecto de 0.1.0: una organización, instalación o dispositivo desconocidos en el cuerpo ya no responden 404 sino 401 (con credencial válida, son referencias ajenas al dispositivo). Siguen siendo error del lote completo. **Edge debe tratar 401 como fallo de credencial o de configuración**: no reintentar en bucle ni descartar eventos; conservarlos en su cola local hasta corregir la clave o las referencias.
+- Cambio respecto de 0.1.0: una organización, instalación o dispositivo desconocidos en el cuerpo ya no responden 404 sino 401 (con credencial válida, son referencias ajenas al dispositivo). Siguen siendo error del lote completo. Comportamiento esperado de Edge, a confirmar en la validación conjunta: tratar 401 como fallo de credencial o de configuración, sin descartar los eventos ni reintentar en bucle cerrado, y conservarlos en su cola local hasta corregir la clave o las referencias.
 - Credencial de demostración: `edge-demo-01` tiene sembrada `visia-edge-demo-local` como credencial propia marcada `is_demo`. Sólo sirve para ese dispositivo y se rechaza con `VISIA_ENV=production`.
 
 ### Ciclo de vida de la credencial
@@ -24,7 +24,7 @@ Los tipos `intrusion`, `dwell` y `line` conservan la semántica de Event v1. Pla
 | `expired` | no | Venció el periodo de gracia. |
 | `revoked` | no | Revocada por rotación con más de dos claves, por emergencia o individualmente. |
 
-- Rotación programada: emitir una clave nueva deja la credencial vigente más reciente en `grace` durante `VISIA_DEVICE_CREDENTIAL_GRACE_HOURS` (24 h por defecto, 0–168; 0 = revocación inmediata). Cualquier otra credencial utilizable se revoca en el acto: **nunca hay más de dos credenciales utilizables por dispositivo**. Rotar de nuevo no extiende la gracia ya concedida.
+- Rotación programada: emitir una clave nueva deja en `grace` la credencial utilizable usada más recientemente (o, si ninguna se usó, la más nueva) durante `VISIA_DEVICE_CREDENTIAL_GRACE_HOURS` (24 h por defecto, 0–168; 0 = revocación inmediata). Cualquier otra credencial utilizable se revoca en el acto: **nunca hay más de dos credenciales utilizables por dispositivo**. Rotar de nuevo no extiende la gracia ya concedida.
 - Revocación de emergencia: inmediata y total, incluidas las credenciales en gracia.
 - `last_used_at` registra la última petición Edge **exitosa** con esa credencial; permite comprobar que el equipo ya usa la clave nueva antes de cerrar la gracia.
 
