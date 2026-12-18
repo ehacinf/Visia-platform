@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-import argparse,json,sys,time,uuid
+import argparse,json,os,sys,time,uuid
 from datetime import datetime,timezone
 from urllib.request import Request,urlopen
 
-BASE="http://127.0.0.1:8000/api/v1/edge"; HEADERS={"Content-Type":"application/json","X-Device-Key":"visia-edge-demo-local"}
+# Clave propia del dispositivo edge-demo-01 (sembrada como credencial demo). Una clave emitida desde la API se pasa con VISIA_DEVICE_KEY.
+BASE=os.environ.get("VISIA_EDGE_URL","http://127.0.0.1:8000/api/v1/edge"); HEADERS={"Content-Type":"application/json","X-Device-Key":os.environ.get("VISIA_DEVICE_KEY","visia-edge-demo-local")}
 def post(path,payload):
     request=Request(BASE+path,data=json.dumps(payload).encode(),headers=HEADERS,method="POST")
     with urlopen(request,timeout=10) as response: print(path,response.status,response.read().decode())

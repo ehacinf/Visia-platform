@@ -1,16 +1,18 @@
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
-from app.core.security import hash_password
+from app.core.security import device_key_hint, hash_device_key, hash_password
 from app.db.session import SessionLocal
 from app.domain.models import *
 
 PASSWORD="VisiaDemo2026!"
+# Credencial propia del dispositivo demo edge-demo-01, marcada is_demo: la usan el simulador y Edge en laboratorio. Se rechaza con VISIA_ENV=production.
+DEMO_DEVICE_REF="edge-demo-01"; DEMO_DEVICE_KEY="visia-edge-demo-local"
 PERMISSIONS=["sites.manage","users.view","users.manage","modules.manage","devices.view","devices.manage","events.view","incidents.view","incidents.manage","audit.view"]
 
 def seed():
     db=SessionLocal()
     if db.scalar(select(Organization).limit(1)):
-        db.close(); return
+        ensure_demo_device_credential(db); db.commit(); db.close(); return
     demo=Organization(name="Logística Horizonte",slug="logistica-horizonte",external_ref="demo-org-primary"); andes=Organization(name="Operaciones Andes",slug="operaciones-andes",external_ref="demo-org-isolation"); db.add_all([demo,andes]); db.flush()
     warehouse=Site(organization_id=demo.id,name="Bodega Principal",code="bodega-principal"); secondary=Site(organization_id=demo.id,name="Bodega Norte",code="bodega-norte"); mine=Site(organization_id=andes.id,name="Planta Cordillera",code="planta-cordillera"); db.add_all([warehouse,secondary,mine]); db.flush()
     admin=User(email="admin@demo.visia",full_name="Camila Torres",password_hash=hash_password(PASSWORD)); operator=User(email="operador@demo.visia",full_name="Diego Soto",password_hash=hash_password(PASSWORD)); auditor=User(email="auditor@andes.visia",full_name="Antonia Rojas",password_hash=hash_password(PASSWORD)); db.add_all([admin,operator,auditor]); db.flush()
@@ -26,7 +28,14 @@ def seed():
     andes_cam=Camera(organization_id=andes.id,site_id=mine.id,device_id=device2.id,name="Acceso planta",external_ref="andes-camera-01",area="Acceso",status=HealthStatus.ONLINE,analysis_status="running",last_frame_at=datetime.now(timezone.utc)); db.add_all(cameras+[andes_cam]); db.flush()
     for idx,event_type in enumerate(["intrusion","dwell","line"]):
         occurred=datetime.now(timezone.utc)-timedelta(hours=idx+1); event=Event(organization_id=demo.id,site_id=warehouse.id,device_id=device.id,camera_id=cameras[idx].id,source_event_id=f"demo-history-{idx+1}",event_type=event_type,severity="high" if idx==0 else "medium",occurred_at=occurred,original_payload={"event_id":f"demo-history-{idx+1}","type":event_type,"simulated":True}); db.add(event); db.flush(); incident=Incident(organization_id=demo.id,site_id=warehouse.id,event_id=event.id,title={"intrusion":"Intrusión detectada","dwell":"Permanencia prolongada","line":"Cruce de línea"}[event_type],severity=event.severity,status=IncidentStatus.OPEN if idx<2 else IncidentStatus.CLOSED,verdict=None if idx<2 else "Movimiento autorizado"); db.add(incident); db.flush(); db.add(Evidence(organization_id=demo.id,event_id=event.id,kind="snapshot",status="available",storage_ref=f"demo://evidence/{idx+1}",metadata_json={"simulated":True})); db.add(Notification(organization_id=demo.id,user_id=admin.id,site_id=warehouse.id,incident_id=incident.id,title=incident.title,category="incident",severity=incident.severity,read=idx==2))
-    db.commit(); db.close()
+    ensure_demo_device_credential(db); db.commit(); db.close()
+
+def ensure_demo_device_credential(db):
+    """Idempotente: también completa bases sembradas antes de PLT-03. No reactiva la credencial demo si fue revocada."""
+    org=db.scalar(select(Organization).where(Organization.slug=="logistica-horizonte"))
+    device=org and db.scalar(select(Device).where(Device.organization_id==org.id,Device.external_ref==DEMO_DEVICE_REF))
+    if not device or db.scalar(select(DeviceCredential).where(DeviceCredential.key_hash==hash_device_key(DEMO_DEVICE_KEY))): return
+    db.add(DeviceCredential(organization_id=org.id,device_id=device.id,key_hash=hash_device_key(DEMO_DEVICE_KEY),key_hint=device_key_hint(DEMO_DEVICE_KEY),is_demo=True))
 
 if __name__=="__main__": seed()
 

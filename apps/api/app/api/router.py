@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -9,6 +9,7 @@ from app.api.schemas import *
 from app.core.security import create_token, hash_password, verify_password
 from app.db.session import get_db
 from app.domain.models import *
+from app.services import device_credentials as credentials
 from app.services.audit import record
 
 router=APIRouter()
@@ -78,6 +79,44 @@ def devices(site_id:Optional[str]=None,m:Membership=Depends(require("devices.vie
 @router.post("/devices")
 def create_device(data:DeviceCreate,m:Membership=Depends(require("devices.manage")),actor:User=Depends(current_user),db:Session=Depends(get_db)):
     ensure_site(m,data.site_id); device=Device(organization_id=m.organization_id,**data.model_dump()); db.add(device); db.flush(); record(db,"device.create","device",device.id,m.organization_id,actor.id); db.commit(); return device
+
+def managed_device(device_id:str,m:Membership,db:Session,lock:bool=False) -> Device:
+    query=select(Device).where(Device.id==device_id,Device.organization_id==m.organization_id)
+    device=db.scalar(query.with_for_update() if lock else query)
+    if not device: raise HTTPException(404,"Dispositivo inexistente")
+    ensure_site(m,device.site_id); return device
+
+def credential_out(c:DeviceCredential) -> dict:
+    # Nunca incluye la clave ni su hash.
+    return {"id":c.id,"device_id":c.device_id,"key_hint":c.key_hint,"is_demo":c.is_demo,"state":credentials.state(c),"active":credentials.usable(c),"created_at":c.created_at,"created_by":c.created_by,"expires_at":c.expires_at,"last_used_at":c.last_used_at,"revoked_at":c.revoked_at,"revoked_by":c.revoked_by}
+
+@router.get("/devices/{device_id}/credentials")
+def device_credentials(device_id:str,m:Membership=Depends(require("devices.manage")),db:Session=Depends(get_db)):
+    device=managed_device(device_id,m,db)
+    return [credential_out(c) for c in db.scalars(select(DeviceCredential).where(DeviceCredential.organization_id==m.organization_id,DeviceCredential.device_id==device.id).order_by(DeviceCredential.created_at.desc())).all()]
+
+@router.post("/devices/{device_id}/credentials")
+def issue_device_credential(device_id:str,response:Response,m:Membership=Depends(require("devices.manage")),actor:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Emisión o rotación programada: la credencial vigente sigue válida durante el periodo de gracia. La clave en claro sólo aparece en esta respuesta."""
+    device=managed_device(device_id,m,db,lock=True); credential,key,details=credentials.rotate(db,device,actor.id)
+    record(db,"device.credential.rotate" if details["grace_credential_id"] or details["revoked_credential_ids"] else "device.credential.issue","device",device.id,m.organization_id,actor.id,details)
+    db.commit(); response.headers["Cache-Control"]="no-store"; response.headers["Pragma"]="no-cache"
+    return {**credential_out(credential),"device_key":key,"grace_credential_id":details["grace_credential_id"],"grace_expires_at":details["grace_expires_at"]}
+
+@router.delete("/devices/{device_id}/credentials")
+def revoke_device_credentials(device_id:str,m:Membership=Depends(require("devices.manage")),actor:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Revocación de emergencia: invalida de inmediato todas las credenciales del dispositivo, incluidas las que están en gracia."""
+    device=managed_device(device_id,m,db,lock=True); revoked=credentials.revoke(db,device,actor.id)
+    record(db,"device.credential.revoke","device",device.id,m.organization_id,actor.id,{"scope":"all","revoked_credential_ids":revoked}); db.commit()
+    return {"revoked":len(revoked),"revoked_credential_ids":revoked}
+
+@router.delete("/devices/{device_id}/credentials/{credential_id}")
+def revoke_device_credential(device_id:str,credential_id:str,m:Membership=Depends(require("devices.manage")),actor:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Revoca una sola credencial; sirve para cerrar el periodo de gracia en cuanto el equipo usa la clave nueva."""
+    device=managed_device(device_id,m,db,lock=True); revoked=credentials.revoke(db,device,actor.id,credential_id)
+    if not revoked: raise HTTPException(404,"Credencial inexistente o ya revocada")
+    record(db,"device.credential.revoke","device",device.id,m.organization_id,actor.id,{"scope":"single","revoked_credential_ids":revoked}); db.commit()
+    return {"revoked":1,"revoked_credential_ids":revoked}
 
 @router.get("/cameras")
 def cameras(site_id:Optional[str]=None,m:Membership=Depends(require("devices.view")),db:Session=Depends(get_db)):

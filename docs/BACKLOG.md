@@ -9,7 +9,9 @@
 - Paginación avanzada y exportación de reportes.
 - Playwright contra PostgreSQL en CI.
 - Rate limiting distribuido, refresh tokens, revocación y RLS antes de producción.
+- Credenciales de dispositivo: UI en Infraestructura para emitir, rotar y revocar, y para registrar dispositivos y cámaras (hoy sólo API).
+- Credenciales de dispositivo: aviso de vencimiento de gracia y de credenciales sin uso; limitación de intentos 401 por origen.
 
 ## Escenarios del simulador posteriores
-Detección de persona/vehículo, evidencia expirada, reinicio, sincronización masiva, reloj desviado, credencial revocada y versiones incompatibles.
+Detección de persona/vehículo, evidencia expirada, reinicio, sincronización masiva, reloj desviado y versiones incompatibles. (La credencial revocada se cubre en pruebas de API; el simulador acepta `VISIA_DEVICE_KEY`.)
 
