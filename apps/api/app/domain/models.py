@@ -70,6 +70,7 @@ class DeviceCredential(Base):
     device_id: Mapped[str]=mapped_column(ForeignKey("devices.id"), index=True); key_hash: Mapped[str]=mapped_column(String(64), unique=True, index=True); key_hint: Mapped[str]=mapped_column(String(12))
     is_demo: Mapped[bool]=mapped_column(Boolean, default=False); created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True), default=now); created_by: Mapped[Optional[str]]=mapped_column(ForeignKey("users.id"), nullable=True)
     revoked_at: Mapped[Optional[datetime]]=mapped_column(DateTime(timezone=True), nullable=True); revoked_by: Mapped[Optional[str]]=mapped_column(ForeignKey("users.id"), nullable=True)
+    expires_at: Mapped[Optional[datetime]]=mapped_column(DateTime(timezone=True), nullable=True); last_used_at: Mapped[Optional[datetime]]=mapped_column(DateTime(timezone=True), nullable=True)
 
 class Camera(Base):
     __tablename__="cameras"
