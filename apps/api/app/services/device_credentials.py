@@ -7,7 +7,7 @@ from app.core.config import settings
 from app.core.security import device_key_hint, generate_device_key, hash_device_key
 from app.domain.models import Device, DeviceCredential
 
-MAX_ACTIVE_CREDENTIALS = 2
+NEVER = datetime.min.replace(tzinfo=timezone.utc)
 
 def utc(value: Optional[datetime]) -> Optional[datetime]:
     # SQLite devuelve fechas sin zona; todas se guardan en UTC.
@@ -27,11 +27,12 @@ def usable_credentials(db: Session, device: Device, at: datetime) -> list[Device
     return sorted((c for c in rows if usable(c, at)), key=lambda c: utc(c.created_at), reverse=True)
 
 def rotate(db: Session, device: Device, actor_id: str) -> tuple[DeviceCredential, str, dict]:
-    """Emite una clave nueva. La credencial vigente más reciente queda en gracia hasta now+gracia; cualquier otra se revoca ya,
-    de modo que nunca hay más de dos credenciales utilizables por dispositivo."""
+    """Emite una clave nueva. Queda en gracia (hasta now+gracia) la credencial utilizable que el equipo usó por última vez
+    o, si ninguna se ha usado, la más reciente; cualquier otra se revoca ya: nunca hay más de dos credenciales utilizables.
+    Así, si una clave emitida se pierde antes de instalarse y se emite otra, no se revoca la que el equipo usa realmente."""
     now = datetime.now(timezone.utc); grace_hours = settings.device_credential_grace_hours
     current = usable_credentials(db, device, now)
-    keep = current[0] if current and grace_hours > 0 else None
+    keep = max(current, key=lambda c: (utc(c.last_used_at) or NEVER, utc(c.created_at))) if current and grace_hours > 0 else None
     revoked = []
     for c in current:
         if c is keep:

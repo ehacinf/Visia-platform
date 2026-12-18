@@ -184,6 +184,15 @@ def test_at_most_two_usable_credentials_per_device(client,admin):
     # La gracia no se extiende por rotar de nuevo: la credencial heredada conserva su vencimiento original o uno menor.
     with SessionLocal() as db: assert sum(c.revoked_at is None for c in db.scalars(select(DeviceCredential).where(DeviceCredential.device_id==device_id)))==2
 
+def test_rotation_keeps_the_credential_the_device_actually_uses(client,admin):
+    device_id=new_device(client,admin,"edge-lost-01"); used=issue(client,admin,device_id)
+    assert lab_ok(client,"edge-lost-01",used["device_key"])==200
+    lost=issue(client,admin,device_id)   # clave emitida que nunca llegó al equipo
+    retry=issue(client,admin,device_id)
+    assert retry["grace_credential_id"]==used["id"]
+    assert credential_states(client,admin,device_id)=={used["id"]:"grace",lost["id"]:"revoked",retry["id"]:"active"}
+    assert lab_ok(client,"edge-lost-01",used["device_key"])==200 and lab_ok(client,"edge-lost-01",lost["device_key"])==401
+
 def test_zero_grace_revokes_previous_key_immediately(client,admin,monkeypatch):
     monkeypatch.setattr(settings,"device_credential_grace_hours",0)
     device_id=new_device(client,admin,"edge-rotate-03"); first=issue(client,admin,device_id); second=issue(client,admin,device_id)
