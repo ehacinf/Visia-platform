@@ -63,6 +63,14 @@ class Device(Base):
     capabilities: Mapped[dict]=mapped_column(JSON, default=dict); errors: Mapped[list]=mapped_column(JSON, default=list); pending_sync: Mapped[int]=mapped_column(Integer, default=0); config_version: Mapped[str]=mapped_column(String(40), default="1")
     __table_args__=(UniqueConstraint("organization_id","external_ref"),)
 
+class DeviceCredential(Base):
+    """Credencial de un dispositivo Edge. Sólo se guarda el hash SHA-256 de la clave; la clave en claro se muestra una única vez al emitirla."""
+    __tablename__="device_credentials"
+    id: Mapped[str]=mapped_column(String(36), primary_key=True, default=uid); organization_id: Mapped[str]=mapped_column(ForeignKey("organizations.id"), index=True)
+    device_id: Mapped[str]=mapped_column(ForeignKey("devices.id"), index=True); key_hash: Mapped[str]=mapped_column(String(64), unique=True, index=True); key_hint: Mapped[str]=mapped_column(String(12))
+    is_demo: Mapped[bool]=mapped_column(Boolean, default=False); created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True), default=now); created_by: Mapped[Optional[str]]=mapped_column(ForeignKey("users.id"), nullable=True)
+    revoked_at: Mapped[Optional[datetime]]=mapped_column(DateTime(timezone=True), nullable=True); revoked_by: Mapped[Optional[str]]=mapped_column(ForeignKey("users.id"), nullable=True)
+
 class Camera(Base):
     __tablename__="cameras"
     id: Mapped[str]=mapped_column(String(36), primary_key=True, default=uid); organization_id: Mapped[str]=mapped_column(ForeignKey("organizations.id"), index=True)
